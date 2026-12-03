@@ -2132,7 +2132,11 @@ async def _connect_internal(req: ConnectRequest, background: bool = False, inten
             else:
                 _consecutive_silent_connects += 1
                 print(f"[connect] Warning: zero BLE notifications received during connect handshake (consecutive silent connects: {_consecutive_silent_connects})")
-                if _consecutive_silent_connects >= 2 and "unittest" not in sys.modules:
+                # Only the real server process (run as __main__) may self-restart.
+                # Do not key off "unittest" in sys.modules: production imports
+                # (Google client libraries) load unittest too, which silently
+                # disabled this recovery and left the sign stuck until a manual restart.
+                if _consecutive_silent_connects >= 2 and __name__ == "__main__":
                     print("[connect] WinRT GATT notification channel unresponsive across reconnects. Restarting server to reset Bluetooth COM apartment...", flush=True)
                     asyncio.get_event_loop().call_later(0.5, lambda: os._exit(1))
 
