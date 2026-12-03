@@ -2003,7 +2003,10 @@ async def _connect_internal(req: ConnectRequest, background: bool = False, inten
                 try:
                     target_label = getattr(found_device, 'address', found_device)
                     print(f"[connect] Connecting BleakClient to {target_label}...", flush=True)
-                    c = BleakClient(found_device, disconnected_callback=on_disconnect)
+                    # Always re-read the GATT table from the sign. Windows' cached
+                    # service table can go stale after the sign drops off the air,
+                    # leaving start_notify "subscribed" to a channel that never fires.
+                    c = BleakClient(found_device, disconnected_callback=on_disconnect, winrt={"use_cached_services": False})
                     await c.connect(timeout=25.0)
                     print(f"[connect] BleakClient connected! is_connected={c.is_connected}", flush=True)
                     if c.is_connected:
@@ -2138,7 +2141,9 @@ async def _connect_internal(req: ConnectRequest, background: bool = False, inten
                 # disabled this recovery and left the sign stuck until a manual restart.
                 if _consecutive_silent_connects >= 2 and __name__ == "__main__":
                     print("[connect] WinRT GATT notification channel unresponsive across reconnects. Restarting server to reset Bluetooth COM apartment...", flush=True)
-                    asyncio.get_event_loop().call_later(0.5, lambda: os._exit(1))
+                    # Give the in-flight HTTP request time to return its real error
+                    # before exiting; exiting sooner surfaces as a bare 502 in the UI.
+                    asyncio.get_event_loop().call_later(3.0, lambda: os._exit(1))
 
             if intent is not None and intent != _connection_intent:
                 raise ConnectSupersededError()
