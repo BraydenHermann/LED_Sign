@@ -317,7 +317,7 @@ async def _ensure_notifications_ready_for_transfer():
         _ble_notifications_healthy = True
         return
     if not await _reconnect_stale_ble_session() or not _ble_notifications_healthy:
-        raise RuntimeError("Sign did not confirm the transfer start; the transfer was stopped before saving")
+        raise RuntimeError("Sign did not confirm the transfer start; the transfer was stopped before saving. The sign has stopped replying over Bluetooth: power cycle it, then save again")
 
 
 async def _start_slot_transfer_session(slot_id: int):
@@ -2134,16 +2134,11 @@ async def _connect_internal(req: ConnectRequest, background: bool = False, inten
                 _consecutive_silent_connects = 0
             else:
                 _consecutive_silent_connects += 1
-                print(f"[connect] Warning: zero BLE notifications received during connect handshake (consecutive silent connects: {_consecutive_silent_connects})")
-                # Only the real server process (run as __main__) may self-restart.
-                # Do not key off "unittest" in sys.modules: production imports
-                # (Google client libraries) load unittest too, which silently
-                # disabled this recovery and left the sign stuck until a manual restart.
-                if _consecutive_silent_connects >= 2 and __name__ == "__main__":
-                    print("[connect] WinRT GATT notification channel unresponsive across reconnects. Restarting server to reset Bluetooth COM apartment...", flush=True)
-                    # Give the in-flight HTTP request time to return its real error
-                    # before exiting; exiting sooner surfaces as a bare 502 in the UI.
-                    asyncio.get_event_loop().call_later(3.0, lambda: os._exit(1))
+                # Do not restart the server here. Probing a stuck sign showed its CCCD
+                # still enabled and commands still executing, but its controller stops
+                # sending replies until the sign is power cycled; restarting never
+                # helped and every restart surfaced as 502s in the UI.
+                print(f"[connect] Warning: zero BLE notifications received during connect handshake (consecutive silent connects: {_consecutive_silent_connects}). The sign still accepts commands; power cycle it to restore replies.")
 
             if intent is not None and intent != _connection_intent:
                 raise ConnectSupersededError()
