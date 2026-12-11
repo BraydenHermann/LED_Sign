@@ -18,7 +18,7 @@ import {
   FileSearch, Search, RefreshCw, RotateCcw, StretchHorizontal, StretchVertical, EyeOff, ChevronRight, ChevronDown, X,
   ChevronLeft, AlertCircle, Eraser, Undo2, Redo2, Plus, Pencil, Zap, Gauge, Check,
   Trash2, Pipette, Save, Send, Star, Download, Crosshair, Grid3X3, ScanLine, Type,
-  LogOut, Laptop, Settings, Hand, Lock, Copy
+  LogOut, Laptop, Settings, Hand, Lock, Copy, PictureInPicture, PictureInPicture2
 } from 'lucide-react';
 
 const API_BASE = '';
@@ -4582,6 +4582,16 @@ export default function App() {
   );
 }
 
+// Renders children in place, or inside a full-window preview box in the PiP pop-up.
+function PipPortal({ target, children }) {
+  if (!target) return children;
+  return createPortal(
+    // Document PiP can't lock the window's aspect ratio, so keep the sign's 64:20 shape and letterbox the rest.
+    <div className="preview-box" style={{ position: 'fixed', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', width: 'min(100vw, 320vh)', height: 'auto', borderRadius: 0, border: 0, boxShadow: 'none' }}>{children}</div>,
+    target.document.body
+  );
+}
+
 function NavButton({ icon, label, active, onClick }) {
   return (
     <button onClick={onClick} className={`btn-styled px-5 py-2 text-sm ${!active && 'inactive'}`}>
@@ -4891,6 +4901,23 @@ function DashboardView({ status, power, setPower, brightness, setBrightness, spe
   const [savedPage, setSavedPage] = useState(0);
   const isAssignmentReminder = pushMessage === 'Please assign animated text, GIFs, and videos to a Saved Preset before pushing.';
   const previewRef = useRef(null);
+  const [pipWindow, setPipWindow] = useState(null);
+  const togglePip = async () => {
+    if (pipWindow) { pipWindow.close(); return; }
+    const pip = await window.documentPictureInPicture.requestWindow({
+      // Chrome enforces a ~428x121 minimum *after* placing the window, so anything smaller spills off-screen.
+      width: 432, height: 135,
+      // Ignore the last spot/size the user dragged it to; reopen at the browser's default (bottom-right).
+      preferInitialWindowPlacement: true
+    });
+    // The pop-up starts blank: copy the app's styles so the preview renders identically.
+    document.querySelectorAll('style, link[rel="stylesheet"]').forEach(n => pip.document.head.appendChild(n.cloneNode(true)));
+    pip.document.body.style.cssText = 'margin:0;background:#000;overflow:hidden';
+    pip.addEventListener('pagehide', () => setPipWindow(null));
+    setPipWindow(pip);
+  };
+  // Close the pop-up if the dashboard unmounts, so it isn't left empty.
+  useEffect(() => () => pipWindow?.close(), [pipWindow]);
   const pendingConnectRef = useRef(null); // stores { addr, name } of the device being connected
 
   // Removed playbackRate adjustment; speed is controlled via CSS variable '--scroll-duration'
@@ -5580,7 +5607,25 @@ function DashboardView({ status, power, setPower, brightness, setBrightness, spe
         </div>
 
         <div className="preview-stack opacity-100 scale-100">
-          <div className="preview-box">
+          <div className="preview-box group">
+            {'documentPictureInPicture' in window && (
+              <button
+                type="button"
+                onClick={togglePip}
+                title={pipWindow ? 'Close picture-in-picture' : 'Open picture-in-picture'}
+                aria-label={pipWindow ? 'Close picture-in-picture' : 'Open picture-in-picture'}
+                className="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
+                style={{ position: 'absolute', top: 8, right: 8, zIndex: 30, padding: 6, borderRadius: 8, background: 'rgba(0,0,0,0.6)', border: '1px solid rgba(255,255,255,0.15)', color: '#fff', cursor: 'pointer', display: 'flex' }}
+              >
+                {pipWindow ? <PictureInPicture size={16} /> : <PictureInPicture2 size={16} />}
+              </button>
+            )}
+            {pipWindow && (
+              <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#64748b', fontSize: '12px' }}>
+                Playing in picture-in-picture
+              </div>
+            )}
+            <PipPortal target={pipWindow}>
             <div style={{ width: '100%', height: '100%', visibility: pushing ? 'hidden' : 'visible' }}>
               {status?.connected ? (
                 status?.display_mode === 'clock' ? (
@@ -5651,6 +5696,7 @@ function DashboardView({ status, power, setPower, brightness, setBrightness, spe
                 <RefreshCw size={28} className="animate-spin text-white" aria-label="Pushing to sign" style={{ color: '#ffffff' }} />
               </div>
             )}
+            </PipPortal>
           </div>
 
           <div style={{ display: 'flex', gap: '8px', width: '100%' }}>
