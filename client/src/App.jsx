@@ -4899,6 +4899,8 @@ function DashboardView({ status, power, setPower, brightness, setBrightness, spe
   const [clearSlotError, setClearSlotError] = useState('');
   useEffect(() => { setClearSlotError(''); }, [assigningSlotIndex]);
   const [savedPage, setSavedPage] = useState(0);
+  // Shown where save errors appear, so the warning sits where the failure would be reported.
+  const headerPushMessage = pushMessage || (status.sign_replying === false ? 'Error: The sign has stopped replying over Bluetooth, so saving to it will fail. Power cycle the sign to fix it.' : '');
   const isAssignmentReminder = pushMessage === 'Please assign animated text, GIFs, and videos to a Saved Preset before pushing.';
   const previewRef = useRef(null);
   const [pipWindow, setPipWindow] = useState(null);
@@ -6149,25 +6151,25 @@ function DashboardView({ status, power, setPower, brightness, setBrightness, spe
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0, flex: '1 1 auto', marginRight: 16 }}>
               <ImageIcon className="text-emerald-400 shrink-0" size={24} />
               <h3 className="text-2xl font-black shrink-0" style={{ margin: 0 }}>Presets</h3>
-              {status.connected && pushMessage && (
+              {status.connected && headerPushMessage && (
                 <div
                   role="status"
                   className="text-xs font-bold"
                   style={{
-                    color: isAssignmentReminder || pushMessage.startsWith('Error') || pushMessage.toLowerCase().includes('cancel') ? '#f87171' : (/^(Saved|Pushed|Assigned|Deleted|Cleared|Played)\b/.test(pushMessage) ? '#34d399' : '#38bdf8'),
+                    color: isAssignmentReminder || headerPushMessage.startsWith('Error') || headerPushMessage.toLowerCase().includes('cancel') ? '#f87171' : (/^(Saved|Pushed|Assigned|Deleted|Cleared|Played)\b/.test(headerPushMessage) ? '#34d399' : '#38bdf8'),
                     display: 'inline-flex', alignItems: 'center', gap: 6,
                     marginLeft: 16, flex: '0 1 auto', minWidth: 0, overflow: 'hidden'
                   }}
-                  title={pushMessage}
+                  title={headerPushMessage}
                   onPointerDown={(e) => {
                     e.stopPropagation();
                   }}
                 >
-                  {pushing && !isAssignmentReminder && !pushMessage.startsWith('Error') && !/^(Saved|Pushed|Assigned|Deleted|Cleared|Played)\b/.test(pushMessage) && <RefreshCw size={12} className="animate-spin shrink-0" aria-label="Saving" />}
-                  {(!pushing || /^(Saved|Pushed|Assigned|Deleted|Cleared|Played)\b/.test(pushMessage)) && /^(Saved|Pushed|Assigned|Deleted|Cleared|Played)\b/.test(pushMessage) && <Check size={12} className="text-emerald-400 shrink-0" />}
-                  {!pushing && pushMessage.toLowerCase().includes('cancel') && <X size={12} className="text-red-400 shrink-0" />}
+                  {pushing && !isAssignmentReminder && !headerPushMessage.startsWith('Error') && !/^(Saved|Pushed|Assigned|Deleted|Cleared|Played)\b/.test(headerPushMessage) && <RefreshCw size={12} className="animate-spin shrink-0" aria-label="Saving" />}
+                  {(!pushing || /^(Saved|Pushed|Assigned|Deleted|Cleared|Played)\b/.test(headerPushMessage)) && /^(Saved|Pushed|Assigned|Deleted|Cleared|Played)\b/.test(headerPushMessage) && <Check size={12} className="text-emerald-400 shrink-0" />}
+                  {!pushing && headerPushMessage.toLowerCase().includes('cancel') && <X size={12} className="text-red-400 shrink-0" />}
                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {renderAnimatedMessage(pushMessage)}
+                    {renderAnimatedMessage(headerPushMessage)}
                   </span>
                   {pushing && slotSaveProgress !== null && (
                     <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flex: '0 0 auto' }}>
@@ -6180,7 +6182,7 @@ function DashboardView({ status, power, setPower, brightness, setBrightness, spe
                       <span>{slotSaveProgress}% {slotSavePhase}</span>
                     </div>
                   )}
-                  {pushing && (slotSaveProgress !== null || slotSavePhase || /saving.*slot/i.test(pushMessage) || pushingPresetTarget?.type === 'saved') && (
+                  {pushing && (slotSaveProgress !== null || slotSavePhase || /saving.*slot/i.test(headerPushMessage) || pushingPresetTarget?.type === 'saved') && (
                     <button
                       type="button"
                       onClick={(e) => {

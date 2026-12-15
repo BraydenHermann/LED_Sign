@@ -211,7 +211,8 @@ def start_backend():
         with _lock:
             command = [*background_python_command(), "-u", os.path.join(BASE_DIR, "server", "main.py")]
             try:
-                _backend_log = open(os.path.join(BASE_DIR, "led-sign-server.log"), "a", encoding="utf-8")
+                # Fresh each start: only startup crashes land here; main.py keeps the real, size-capped server.log.
+                _backend_log = open(os.path.join(BASE_DIR, "led-sign-server.log"), "w", encoding="utf-8")
                 _backend_proc = subprocess.Popen(
                     command,
                     cwd=BASE_DIR,

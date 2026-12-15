@@ -41,6 +41,7 @@ scratch/
 led-sign-launcher.log
 led-sign-server.log
 *.log
+*.log.1
 all_writes.txt
 functions.txt
 8args.txt

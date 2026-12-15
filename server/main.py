@@ -11,23 +11,58 @@ _SERVER_DIR = os.path.dirname(os.path.abspath(__file__))
 if _SERVER_DIR not in sys.path:
     sys.path.insert(0, _SERVER_DIR)
 
+import threading
+
+LOG_MAX_BYTES = 10 * 1024 * 1024  # server.log rolls over to server.log.1 past this size
+
+
+def _is_regular_file(stream) -> bool:
+    import stat
+    try:
+        return stat.S_ISREG(os.fstat(stream.fileno()).st_mode)
+    except Exception:
+        return False
+
+
 class SafeStream:
+    # stdout and stderr share one handle: Windows can't rename server.log while a second handle is open.
+    _lock = threading.Lock()
+    log_path = None
+    log_file = None
+
     def __init__(self, target, log_path=None):
-        self.target = target
-        self.log_file = None
-        if log_path:
+        # A launcher that redirects our console into its own file would get a second,
+        # never-trimmed copy of this log, so don't echo into a plain file (terminals and pipes still get it).
+        self.target = None if _is_regular_file(target) else target
+        if log_path and SafeStream.log_file is None:
+            SafeStream.log_path = log_path
             try:
-                self.log_file = open(log_path, "a", encoding="utf-8", buffering=1)
+                SafeStream.log_file = open(log_path, "a", encoding="utf-8", buffering=1)
             except Exception:
-                self.log_file = None
+                SafeStream.log_file = None
+
+    @classmethod
+    def _rotate(cls):
+        try:
+            cls.log_file.close()
+            os.replace(cls.log_path, cls.log_path + ".1")
+        except Exception:
+            pass
+        try:
+            cls.log_file = open(cls.log_path, "a", encoding="utf-8", buffering=1)
+        except Exception:
+            cls.log_file = None
 
     def write(self, s):
         if self.log_file:
-            try:
-                self.log_file.write(s)
-                self.log_file.flush()
-            except Exception:
-                pass
+            with SafeStream._lock:
+                try:
+                    self.log_file.write(s)
+                    self.log_file.flush()
+                    if self.log_file.tell() > LOG_MAX_BYTES:
+                        self._rotate()
+                except Exception:
+                    pass
         if self.target:
             try:
                 self.target.write(s)
@@ -531,6 +566,7 @@ async def startup_event():
     print("LED Sign Server running!")
     remote_access.EXECUTOR.submit(remote_access.list_local_addresses)  # warm the address cache
     link_notifier.start_watcher()  # post the new link to Google Chat if this computer's address changes
+    asyncio.create_task(sign_health_loop())
 
 protocol = LOYWebProtocol()
 calendar_service = CalendarService()
@@ -882,6 +918,43 @@ async def _read_sign_password_state() -> Optional[bool]:
         return None
     password_enabled = result.get("password_enabled")
     return password_enabled
+
+
+SIGN_HEALTH_INTERVAL = 600  # seconds between "is the sign still replying?" checks
+
+
+async def _probe_sign_replies(force: bool = False, reason: str = ""):
+    """Ask the sign for its status when it has been quiet, and record whether it answered.
+
+    The sign's firmware can stop sending replies after days of use while still accepting
+    commands; only a power cycle fixes it. Checking ahead lets the UI warn before a save fails."""
+    global _ble_notifications_healthy
+    client = connected_client
+    if not (client and getattr(client, "is_connected", False) and connection_ready):
+        return
+    if connect_lock.locked() or ble_lock.locked() or _slot_ack_waiters or preset_switch_lock.locked() or hardware_saving:
+        # A connect, save or switch is running: a status request slipped between
+        # slot-transfer packets has broken the sign's replies mid-save.
+        return
+    if not force and time.monotonic() - _last_ble_notification_monotonic < SIGN_HEALTH_INTERVAL:
+        return  # replied recently
+    asked_at = time.monotonic()
+    await _read_sign_password_state()
+    replied = _last_ble_notification_monotonic >= asked_at
+    if reason:
+        print(f"[health] After {reason}: sign {'replied' if replied else 'did NOT reply'}")
+    if replied != _ble_notifications_healthy:
+        print(f"[health] Sign {'is replying again' if replied else 'stopped replying over Bluetooth; power cycle it before saving'}")
+    _ble_notifications_healthy = replied
+
+
+async def sign_health_loop():
+    while True:
+        await asyncio.sleep(SIGN_HEALTH_INTERVAL)
+        try:
+            await _probe_sign_replies()
+        except Exception as e:
+            print(f"[health] Check failed: {e}")
 
 
 # Enable CORS for frontend Vite dev server (port 5173) to backend communication
@@ -1310,11 +1383,21 @@ local_presets_ts: float = round(os.path.getmtime(LOCAL_PRESETS_FILE), 3) if os.p
 @app.get("/local-presets")
 async def get_local_presets():
     headers = {"X-Local-Presets-Ts": str(local_presets_ts), "Cache-Control": "no-store"}
-    if os.path.exists(LOCAL_PRESETS_FILE):
-        # Stream the saved JSON as-is. Parsing it and letting FastAPI re-encode it
-        # took many seconds for large media presets and froze the whole server.
-        return FileResponse(LOCAL_PRESETS_FILE, media_type="application/json", headers=headers)
-    return JSONResponse([], headers=headers)
+    # Send the saved JSON as-is: parsing and re-encoding large media presets froze the server.
+    # Read it whole under the lock instead of streaming: Windows refuses os.replace on a file
+    # that a slow download still holds open, so saves failed with "Access is denied".
+    data = await asyncio.to_thread(_read_local_presets)
+    if data is None:
+        return JSONResponse([], headers=headers)
+    return Response(data, media_type="application/json", headers=headers)
+
+
+def _read_local_presets() -> Optional[bytes]:
+    with _local_presets_lock:
+        if not os.path.exists(LOCAL_PRESETS_FILE):
+            return None
+        with open(LOCAL_PRESETS_FILE, "rb") as f:
+            return f.read()
 
 
 def _write_local_presets(raw: bytes) -> int:
@@ -1325,10 +1408,14 @@ def _write_local_presets(raw: bytes) -> int:
         raise ValueError("Expected list of presets")
     with _local_presets_lock:
         temp_path = f"{LOCAL_PRESETS_FILE}.{threading.get_ident()}.tmp"
-        with open(temp_path, "w", encoding="utf-8") as f:
-            # Compact: indenting puts every pixel value on its own line and made this file ~10x larger.
-            _json.dump(body, f, separators=(",", ":"))
-        os.replace(temp_path, LOCAL_PRESETS_FILE)
+        try:
+            with open(temp_path, "w", encoding="utf-8") as f:
+                # Compact: indenting puts every pixel value on its own line and made this file ~10x larger.
+                _json.dump(body, f, separators=(",", ":"))
+            os.replace(temp_path, LOCAL_PRESETS_FILE)
+        finally:
+            if os.path.exists(temp_path):
+                os.unlink(temp_path)
         local_presets_ts = round(time.time(), 3)
     return len(body)
 
@@ -1837,6 +1924,7 @@ async def get_status():
         "connected": connected,
         "session_id": SERVER_SESSION_ID,
         "password_enabled": password_enabled if connected else None,
+        "sign_replying": _ble_notifications_healthy if connected else None,
         "api_version": 7,
         "max_slots": MAX_HW_SLOTS,
         "address": address,
@@ -2523,7 +2611,19 @@ async def set_speed(level: int):
 @app.post("/preset")
 async def play_preset(id: int, mac: str = ""):
     async with preset_switch_lock:
-        return await _play_preset(id, mac)
+        result = await _play_preset(id, mac)
+    # Switching presets is when the sign has gone silent before; check right away so the
+    # warning shows now (and the log names the switch) instead of at the next save.
+    asyncio.create_task(_probe_after_delay(f"switching to preset {id}"))
+    return result
+
+
+async def _probe_after_delay(reason: str, delay: float = 3.0):
+    await asyncio.sleep(delay)
+    try:
+        await _probe_sign_replies(force=True, reason=reason)
+    except Exception as e:
+        print(f"[health] Check after {reason} failed: {e}")
 
 
 def require_connected_sign(requested_address: str = "") -> str:

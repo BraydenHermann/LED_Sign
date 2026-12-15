@@ -6,7 +6,6 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from fastapi.responses import FileResponse
 from starlette.requests import Request
 
 import main
@@ -30,13 +29,21 @@ class LocalPresetsTests(unittest.TestCase):
         self.patch.stop()
         self.tmp.cleanup()
 
-    def test_get_streams_file_without_parsing(self):
+    def test_get_sends_file_bytes_without_parsing(self):
         with open(self.path, "w", encoding="utf-8") as f:
             f.write('[{"id":"a"}]')
         res = asyncio.run(main.get_local_presets())
-        self.assertIsInstance(res, FileResponse)
-        self.assertEqual(res.path, self.path)
+        self.assertEqual(res.body, b'[{"id":"a"}]')
         self.assertIn("x-local-presets-ts", res.headers)
+
+    def test_get_releases_file_so_a_save_can_replace_it(self):
+        with open(self.path, "w", encoding="utf-8") as f:
+            f.write('[{"id":"a"}]')
+        asyncio.run(main.get_local_presets())
+        main._write_local_presets(b'[{"id":"b"}]')
+        with open(self.path, encoding="utf-8") as f:
+            self.assertEqual(json.load(f), [{"id": "b"}])
+        self.assertEqual(os.listdir(self.tmp.name), ["local_presets.json"])  # no .tmp left behind
 
     def test_get_without_file_returns_empty_list(self):
         res = asyncio.run(main.get_local_presets())
