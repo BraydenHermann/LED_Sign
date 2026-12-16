@@ -3936,9 +3936,9 @@ export default function App() {
         if (String(detail).includes('(error 14)')) {
           slotUploadsBlockedRef.current = true;
           handleSetPushMessage('The sign is refusing saves. Power cycle the sign to save events to slot 1.');
-        } else if (String(detail).includes('did not confirm the transfer start')) {
+        } else if (String(detail).includes('stopped replying over Bluetooth')) {
           slotUploadsBlockedRef.current = true;
-          handleSetPushMessage(`Error saving event: ${detail}`);
+          handleSetPushMessage(`Error: ${detail}`);
         } else {
           handleSetPushMessage(`Error saving event: ${detail}`);
         }
@@ -4900,7 +4900,7 @@ function DashboardView({ status, power, setPower, brightness, setBrightness, spe
   useEffect(() => { setClearSlotError(''); }, [assigningSlotIndex]);
   const [savedPage, setSavedPage] = useState(0);
   // Shown where save errors appear, so the warning sits where the failure would be reported.
-  const headerPushMessage = pushMessage || (status.sign_replying === false ? 'Error: The sign has stopped replying over Bluetooth, so saving to it will fail. Power cycle the sign to fix it.' : '');
+  const headerPushMessage = pushMessage || (status.sign_replying === false ? 'Error: The sign has stopped replying over Bluetooth: power cycle it, then save again' : '');
   const isAssignmentReminder = pushMessage === 'Please assign animated text, GIFs, and videos to a Saved Preset before pushing.';
   const previewRef = useRef(null);
   const [pipWindow, setPipWindow] = useState(null);
@@ -9584,6 +9584,16 @@ function MediaView({ status, isModalOpen, setIsModalOpen, presets, setPresets, o
     setIsModalOpen(true);
   };
 
+  // Copy the saved preset (not unsaved edits) next to the original, then edit the copy.
+  const duplicatePreset = () => {
+    const original = presets.find(p => p.id === editingId);
+    if (!original) return;
+    const copy = { ...original, id: Date.now(), isDefault: false };
+    const at = presets.indexOf(original) + 1;
+    setPresets([...presets.slice(0, at), copy, ...presets.slice(at)]);
+    startEdit(copy);
+  };
+
   const deletePreset = (id, e) => {
     if (e) e.stopPropagation();
     setPresets(presets.filter(p => p.id !== (id || editingId)));
@@ -11594,6 +11604,17 @@ function MediaView({ status, isModalOpen, setIsModalOpen, presets, setPresets, o
                       <span>{saveProgress ?? 0}%</span>
                     </span> : (editingId ? 'Update Preset' : 'Save Preset')}
                   </button>
+                  {editingId && form.mode !== 'clock' && (
+                    <button
+                      type="button"
+                      className="btn-styled py-4"
+                      style={{ flex: 1, minWidth: 'auto', justifyContent: 'center', opacity: (isSaving || hasFormChanges) ? 0.45 : 1, cursor: (isSaving || hasFormChanges) ? 'not-allowed' : 'pointer' }}
+                      disabled={isSaving || hasFormChanges}
+                      onClick={duplicatePreset}
+                    >
+                      <Copy size={16} /> Duplicate
+                    </button>
+                  )}
                   {editingId && (
                     <button 
                       type="button"

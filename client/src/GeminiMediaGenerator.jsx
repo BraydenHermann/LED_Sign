@@ -111,16 +111,14 @@ export function buildAiExportContext({ prompt, mediaType = 'gif', attachments = 
       `- Resolution: 64x20 pixels`,
       `- Frame Count: 24 to 32 frames (optimal is 26 frames).`,
       `- Frame Duration: 75ms to 90ms (recommended 80ms / ~12.5 fps).`,
-      `- Loop: Seamless infinite loop where the last frame naturally loops back to frame 0.`,
-      `- Code format: Return a complete, self-contained Python Pillow (PIL) script that saves to OUTPUT_PATH:`,
-      `  frames[0].save(OUTPUT_PATH, save_all=True, append_images=frames[1:], duration=80, loop=0)`
+      `- Loop: Seamless infinite loop. Drive every motion from t = i / frameCount (0 to 1, never reaching 1) so the frame after the last one is exactly frame 0; do not repeat frame 0 at the end.`,
+      `- Save with loop=0 (repeat forever), e.g. frames[0].save("sign.gif", save_all=True, append_images=frames[1:], duration=80, loop=0, disposal=2)`
     ];
   } else {
     mediaSpecs = [
       `STILL IMAGE SPECIFICATIONS:`,
       `- Resolution: 64x20 pixels PNG image.`,
       `- High-contrast pixel art style, horizontal composition, pure black background (#000000).`,
-      `- Code format: Return a complete Python Pillow (PIL) script that draws the 64x20 image and saves directly to OUTPUT_PATH.`
     ];
   }
 
@@ -137,7 +135,7 @@ export function buildAiExportContext({ prompt, mediaType = 'gif', attachments = 
 
   const outputFormat = [
     `OUTPUT REQUIREMENT:`,
-    `Provide a complete, self-contained Python script using PIL (Image, ImageDraw) and math/random that renders this 64x20 ${isGif ? 'animated GIF' : 'PNG image'} and saves to OUTPUT_PATH. Wrap the code in a single \`\`\`python ... \`\`\` block.`
+    `Give me the finished ${isGif ? 'animated GIF' : 'PNG'} file itself as a download, not code for me to run. If you need code to make it, run it yourself (code execution) and attach the resulting 64x20 ${isGif ? '.gif' : '.png'} file. Do not reply with only a script.`
   ];
 
   return [header, '', ...specs, '', ...mediaSpecs, '', ...userReq, ...(attachmentNote.length ? ['', ...attachmentNote] : []), '', ...outputFormat].join('\n');

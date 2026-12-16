@@ -218,7 +218,7 @@ class PresetRegressionTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(main.asyncio, "sleep", new=AsyncMock()):
             with self.assertRaises(HTTPException) as error:
                 await main.save_preset(self.request())
-        self.assertIn("did not confirm", error.exception.detail)
+        self.assertIn("stopped replying over Bluetooth", error.exception.detail)
         self.assertFalse((Path(self.directory.name) / "preset_aabbccddeeff_8.json").exists())
 
     async def test_live_pushes_refuse_disconnected_sign(self):
@@ -346,6 +346,21 @@ class PresetRegressionTests(unittest.IsolatedAsyncioTestCase):
         commit_tag = bytes([0x35, 0x19, 0x00])
         self.assertTrue(any(commit_tag in w for w in healthy_sign.writes))
 
+    async def test_switching_slots_blanks_the_panel_before_selecting(self):
+        sign = FakeSign()
+        main.connected_client = sign
+        main.hardware_slots_state[1] = {"slot_id": 1, "occupied": True, "key": ""}
+
+        async def blank_panel():
+            sign.writes.append(b"<panel off>")
+        with patch.object(main, "_prepare_sign_for_slot_transfer", new=AsyncMock(side_effect=blank_panel)), \
+             patch.object(main.asyncio, "sleep", new=AsyncMock()):
+            res = await main.play_preset(1, mac=FakeSign.address)
+        self.assertEqual(res["status"], "success")
+        # Panel goes dark first; the slot select and play follow.
+        self.assertEqual(sign.writes[0], b"<panel off>")
+        self.assertGreater(len(sign.writes), 1)
+
     async def test_silent_connect_notifications_abort_before_wiping_slot(self):
         # When _connect_internal received 0 notifications (_ble_notifications_healthy=False),
         # save_preset must not blank the panel or send CMD=0x08 if notifications remain dead.
@@ -356,7 +371,7 @@ class PresetRegressionTests(unittest.IsolatedAsyncioTestCase):
              patch.object(main.asyncio, "sleep", new=AsyncMock()):
             with self.assertRaises(HTTPException) as error:
                 await main.save_preset(self.request())
-        self.assertIn("did not confirm", error.exception.detail)
+        self.assertIn("stopped replying over Bluetooth", error.exception.detail)
         # Ensure CMD=0x08 (build_slot_session_init) was never sent to wipe slot 8
         init_tag = bytes([0x08, 0x02, 0x00, 8])
         self.assertFalse(any(init_tag in w for w in silent_sign.writes))

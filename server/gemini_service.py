@@ -1030,6 +1030,9 @@ def _execute_pillow_script(
         original_save = Image.Image.save
 
         def hooked_save(self, fp, *args, **kwargs):
+            # Pillow omits the loop block when loop isn't passed, so browsers play the GIF once.
+            if output_type == "gif" and kwargs.get("save_all"):
+                kwargs["loop"] = 0
             res = original_save(self, fp, *args, **kwargs)
             try:
                 if str(fp) != output_file:

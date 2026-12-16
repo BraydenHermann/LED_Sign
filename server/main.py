@@ -341,6 +341,10 @@ def _mark_slot_transfer_opened(slot_id: int):
         hardware_slots_state[slot_id] = {"slot_id": slot_id, "occupied": False, "key": ""}
 
 
+# Once the sign stops replying nothing but a power cycle helps, so this is all the user needs to read.
+SIGN_SILENT_ERROR = "The sign has stopped replying over Bluetooth: power cycle it, then save again"
+
+
 async def _ensure_notifications_ready_for_transfer():
     """Verify NOTIFY_UUID is alive before blanking the panel or sending CMD=0x08 (which wipes the target slot)."""
     global _ble_notifications_healthy
@@ -352,7 +356,7 @@ async def _ensure_notifications_ready_for_transfer():
         _ble_notifications_healthy = True
         return
     if not await _reconnect_stale_ble_session() or not _ble_notifications_healthy:
-        raise RuntimeError("Sign did not confirm the transfer start; the transfer was stopped before saving. The sign has stopped replying over Bluetooth: power cycle it, then save again")
+        raise RuntimeError(SIGN_SILENT_ERROR)
 
 
 async def _start_slot_transfer_session(slot_id: int):
@@ -365,11 +369,16 @@ async def _start_slot_transfer_session(slot_id: int):
         if "did not confirm the transfer start" not in str(exc):
             raise
         if not await _reconnect_stale_ble_session():
-            raise
+            raise RuntimeError(SIGN_SILENT_ERROR) from exc
         await _prepare_sign_for_slot_transfer()
         init_pkt = protocol.build_slot_session_init(slot_id)
         _mark_slot_transfer_opened(slot_id)
-        await write_slot_packet(init_pkt, "the transfer start", retries=0)
+        try:
+            await write_slot_packet(init_pkt, "the transfer start", retries=0)
+        except RuntimeError as retry_exc:
+            if "did not confirm the transfer start" in str(retry_exc):
+                raise RuntimeError(SIGN_SILENT_ERROR) from retry_exc
+            raise
 
 
 async def write_slot_packet(packet: bytes, label: str, large: bool = False, retries: int = 0):
@@ -2744,13 +2753,11 @@ async def _play_preset(id: int, mac: str = ""):
         frames_sent += 1
 
         if connected_client and connected_client.is_connected and connection_ready:
-            # Turn off clock before selecting new slot; do not send stop_playlist_command()
-            # while the panel is on, as halting playback without an active slot triggers ATOTO fallback.
+            # Panel off, playback and clock stopped before changing slots, the same way saves start.
+            # Switching while an animated slot was still drawing is when the sign stopped replying;
+            # saves, which blank the panel first, never triggered it. The panel comes back on below.
             try:
-                await safe_write_gatt_char(protocol.WRITE_UUID, protocol.cancel_playlist_command(), response=True)
-                await asyncio.sleep(0.03)
-                await safe_write_gatt_char(protocol.WRITE_UUID, protocol.clock_off_command(), response=True)
-                await asyncio.sleep(0.03)
+                await _prepare_sign_for_slot_transfer()
             except Exception as e:
                 print(f"[_play_preset warning stopping playback] {e}")
 

@@ -103,6 +103,15 @@ frames[0].save(OUTPUT_PATH, save_all=True, append_images=frames[1:], duration=80
         self.assertEqual(getattr(pil_gif, "n_frames", 1), 5)
 
     @unittest.skipUnless(HAS_PIL, "PIL required for pixel shim test")
+    @unittest.skipUnless(HAS_PIL, "Pillow not installed")
+    def test_generated_gif_always_loops(self):
+        script = (
+            "frames = [Image.new('RGB', (64, 20), (i * 40, 0, 0)) for i in range(3)]\n"
+            "frames[0].save(OUTPUT_PATH, save_all=True, append_images=frames[1:], duration=80)\n"
+        )
+        gif_bytes = gemini_service._execute_pillow_script(script, output_type="gif")
+        self.assertEqual(Image.open(io.BytesIO(gif_bytes)).info.get("loop"), 0)
+
     def test_execute_pillow_script_with_pixel_shims(self):
         # Verifies that LLM code calling draw.pixel((x, y), fill) or draw.pixel(x, y, fill)
         # succeeds without throwing "'ImageDraw' object has no attribute 'pixel'"
