@@ -4907,7 +4907,8 @@ function DashboardView({ status, power, setPower, brightness, setBrightness, spe
   const togglePip = async () => {
     if (pipWindow) { pipWindow.close(); return; }
     const pip = await window.documentPictureInPicture.requestWindow({
-      // Chrome enforces a ~428x121 minimum *after* placing the window, so anything smaller spills off-screen.
+      // Chrome enforces a ~428x121 minimum *after* placing the window, so anything smaller spills
+      // off-screen (re-checked 2026-12-17 with 240x75), and resizeTo() needs a click inside the window.
       width: 432, height: 135,
       // Ignore the last spot/size the user dragged it to; reopen at the browser's default (bottom-right).
       preferInitialWindowPlacement: true
@@ -4915,6 +4916,14 @@ function DashboardView({ status, power, setPower, brightness, setBrightness, spe
     // The pop-up starts blank: copy the app's styles so the preview renders identically.
     document.querySelectorAll('style, link[rel="stylesheet"]').forEach(n => pip.document.head.appendChild(n.cloneNode(true)));
     pip.document.body.style.cssText = 'margin:0;background:#000;overflow:hidden';
+    // The first click inside gives the user activation resizeTo() needs: shrink to 240 wide at the sign's 64:20 shape.
+    const shrink = () => {
+      try {
+        pip.resizeTo(240, Math.round(240 * 20 / 64) + pip.outerHeight - pip.innerHeight);
+        pip.removeEventListener('pointerdown', shrink);
+      } catch (e) { /* Retry on the next click. */ }
+    };
+    pip.addEventListener('pointerdown', shrink);
     pip.addEventListener('pagehide', () => setPipWindow(null));
     setPipWindow(pip);
   };
