@@ -218,7 +218,7 @@ class PresetRegressionTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(main.asyncio, "sleep", new=AsyncMock()):
             with self.assertRaises(HTTPException) as error:
                 await main.save_preset(self.request())
-        self.assertIn("stopped replying over Bluetooth", error.exception.detail)
+        self.assertIn("stopped replying", error.exception.detail)
         self.assertFalse((Path(self.directory.name) / "preset_aabbccddeeff_8.json").exists())
 
     async def test_live_pushes_refuse_disconnected_sign(self):
@@ -381,7 +381,7 @@ class PresetRegressionTests(unittest.IsolatedAsyncioTestCase):
              patch.object(main.asyncio, "sleep", new=AsyncMock()):
             with self.assertRaises(HTTPException) as error:
                 await main.save_preset(self.request())
-        self.assertIn("stopped replying over Bluetooth", error.exception.detail)
+        self.assertIn("stopped replying", error.exception.detail)
         # Ensure CMD=0x08 (build_slot_session_init) was never sent to wipe slot 8
         init_tag = bytes([0x08, 0x02, 0x00, 8])
         self.assertFalse(any(init_tag in w for w in silent_sign.writes))

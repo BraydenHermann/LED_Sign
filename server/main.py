@@ -341,8 +341,8 @@ def _mark_slot_transfer_opened(slot_id: int):
         hardware_slots_state[slot_id] = {"slot_id": slot_id, "occupied": False, "key": ""}
 
 
-# Once the sign stops replying nothing but a power cycle helps, so this is all the user needs to read.
-SIGN_SILENT_ERROR = "The sign has stopped replying over Bluetooth: power cycle it, then save again"
+# A fresh connection has brought replies back (2026-12-17); a power cycle always does.
+SIGN_SILENT_ERROR = "The sign has stopped replying. Please reconnect or power cycle it before saving again"
 
 
 async def _ensure_notifications_ready_for_transfer():

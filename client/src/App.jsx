@@ -3936,7 +3936,7 @@ export default function App() {
         if (String(detail).includes('(error 14)')) {
           slotUploadsBlockedRef.current = true;
           handleSetPushMessage('The sign is refusing saves. Power cycle the sign to save events to slot 1.');
-        } else if (String(detail).includes('stopped replying over Bluetooth')) {
+        } else if (String(detail).includes('The sign has stopped replying')) {
           slotUploadsBlockedRef.current = true;
           handleSetPushMessage(`Error: ${detail}`);
         } else {
@@ -4900,7 +4900,7 @@ function DashboardView({ status, power, setPower, brightness, setBrightness, spe
   useEffect(() => { setClearSlotError(''); }, [assigningSlotIndex]);
   const [savedPage, setSavedPage] = useState(0);
   // Shown where save errors appear, so the warning sits where the failure would be reported.
-  const headerPushMessage = pushMessage || (status.sign_replying === false ? 'Error: The sign has stopped replying. Please power cycle it before saving a new preset.' : '');
+  const headerPushMessage = pushMessage || (status.sign_replying === false ? 'The sign has stopped replying. Please reconnect or power cycle it before saving a new preset.' : '');
   const isAssignmentReminder = pushMessage === 'Please assign animated text, GIFs, and videos to a Saved Preset before pushing.';
   const previewRef = useRef(null);
   const [pipWindow, setPipWindow] = useState(null);
@@ -6156,7 +6156,7 @@ function DashboardView({ status, power, setPower, brightness, setBrightness, spe
                   role="status"
                   className="text-xs font-bold"
                   style={{
-                    color: isAssignmentReminder || headerPushMessage.startsWith('Error') || headerPushMessage.toLowerCase().includes('cancel') ? '#f87171' : (/^(Saved|Pushed|Assigned|Deleted|Cleared|Played)\b/.test(headerPushMessage) ? '#34d399' : '#38bdf8'),
+                    color: isAssignmentReminder || headerPushMessage.startsWith('Error') || headerPushMessage.startsWith('The sign has stopped replying') || headerPushMessage.toLowerCase().includes('cancel') ? '#f87171' : (/^(Saved|Pushed|Assigned|Deleted|Cleared|Played)\b/.test(headerPushMessage) ? '#34d399' : '#38bdf8'),
                     display: 'inline-flex', alignItems: 'center', gap: 6,
                     marginLeft: 16, flex: '0 1 auto', minWidth: 0, overflow: 'hidden'
                   }}
