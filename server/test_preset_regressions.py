@@ -346,20 +346,30 @@ class PresetRegressionTests(unittest.IsolatedAsyncioTestCase):
         commit_tag = bytes([0x35, 0x19, 0x00])
         self.assertTrue(any(commit_tag in w for w in healthy_sign.writes))
 
-    async def test_switching_slots_blanks_the_panel_before_selecting(self):
+    async def test_switching_slots_sends_one_play_command_like_the_official_app(self):
         sign = FakeSign()
         main.connected_client = sign
+        main.current_display_mode = "preset-0"
         main.hardware_slots_state[1] = {"slot_id": 1, "occupied": True, "key": ""}
+        with patch.object(main.asyncio, "sleep", new=AsyncMock()):
+            res = await main.play_preset(1, mac=FakeSign.address)
+        self.assertEqual(res["status"], "success")
+        # Play first (no panel off, playlist cancel, clock off or legacy select), then panel on.
+        self.assertEqual(sign.writes[0][9:15], bytes([0x02, 0x36, 0x03, 0x01, 0x00, 0x01]))
+        self.assertFalse(any(w[9] == 0x06 for w in sign.writes))
+        self.assertEqual(sign.writes[1][10:14], bytes([0x04, 0x02, 0x00, 0x01]))
 
-        async def blank_panel():
-            sign.writes.append(b"<panel off>")
-        with patch.object(main, "_prepare_sign_for_slot_transfer", new=AsyncMock(side_effect=blank_panel)), \
+    async def test_switching_on_a_silent_sign_still_sends_without_waiting_on_each(self):
+        sign = FakeSign(silent=True)
+        main.connected_client = sign
+        main.current_display_mode = "preset-0"
+        main.hardware_slots_state[1] = {"slot_id": 1, "occupied": True, "key": ""}
+        with patch.object(main, "COMMAND_REPLY_TIMEOUT", 0.05), \
              patch.object(main.asyncio, "sleep", new=AsyncMock()):
             res = await main.play_preset(1, mac=FakeSign.address)
         self.assertEqual(res["status"], "success")
-        # Panel goes dark first; the slot select and play follow.
-        self.assertEqual(sign.writes[0], b"<panel off>")
-        self.assertGreater(len(sign.writes), 1)
+        self.assertGreaterEqual(len(sign.writes), 2)
+        self.assertEqual(main._slot_ack_waiters, {})
 
     async def test_silent_connect_notifications_abort_before_wiping_slot(self):
         # When _connect_internal received 0 notifications (_ble_notifications_healthy=False),

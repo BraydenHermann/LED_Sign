@@ -4900,7 +4900,7 @@ function DashboardView({ status, power, setPower, brightness, setBrightness, spe
   useEffect(() => { setClearSlotError(''); }, [assigningSlotIndex]);
   const [savedPage, setSavedPage] = useState(0);
   // Shown where save errors appear, so the warning sits where the failure would be reported.
-  const headerPushMessage = pushMessage || (status.sign_replying === false ? 'Error: The sign has stopped replying over Bluetooth: power cycle it, then save again' : '');
+  const headerPushMessage = pushMessage || (status.sign_replying === false ? 'Error: The sign has stopped replying. Please power cycle it before saving a new preset.' : '');
   const isAssignmentReminder = pushMessage === 'Please assign animated text, GIFs, and videos to a Saved Preset before pushing.';
   const previewRef = useRef(null);
   const [pipWindow, setPipWindow] = useState(null);

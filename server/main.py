@@ -381,6 +381,43 @@ async def _start_slot_transfer_session(slot_id: int):
             raise
 
 
+async def _send_command_and_wait(packet: bytes, label: str) -> bool:
+    """Send one command and wait for the sign's reply before the caller sends the next.
+
+    The official app never sends a command until the previous one is answered; firing
+    several back to back is what left the sign silent after preset switches."""
+    sno = struct.unpack('<H', packet[6:8])[0]
+    waiter = asyncio.get_running_loop().create_future()
+    _slot_ack_waiters[sno] = waiter
+    try:
+        await safe_write_gatt_char(protocol.WRITE_UUID, packet, response=True)
+        await asyncio.wait_for(waiter, timeout=COMMAND_REPLY_TIMEOUT)
+        return True
+    except asyncio.TimeoutError:
+        print(f"[BLE] Sign did not answer {label}")
+        return False
+    finally:
+        _slot_ack_waiters.pop(sno, None)
+
+
+async def _play_slot_on_sign(slot_id: int):
+    """Play a saved slot the way the official app does: one play command, then panel on and brightness."""
+    packets = [
+        (protocol.build_user_slot_play_command(slot_id, loop_mode=1), f"playing slot {slot_id + 1}"),
+        (protocol.power_command(True), "turning the panel on"),
+    ]
+    if brightness != 15:
+        packets.append((protocol.brightness_command(brightness), "the brightness"))
+    replying = True
+    for packet, label in packets:
+        if replying:
+            replying = await _send_command_and_wait(packet, label)
+        else:
+            # Already silent: the sign still runs commands, so don't wait seconds on each.
+            await safe_write_gatt_char(protocol.WRITE_UUID, packet, response=True)
+            await asyncio.sleep(0.05)
+
+
 async def write_slot_packet(packet: bytes, label: str, large: bool = False, retries: int = 0):
     """Write one slot-transfer packet and wait for the sign to accept it.
 
@@ -702,6 +739,7 @@ _auth_reply_sno: Optional[int] = None
 _slot_ack_waiters: dict = {}
 SLOT_ACK_TIMEOUT = 4.0
 SLOT_START_ACK_TIMEOUT = 5.0
+COMMAND_REPLY_TIMEOUT = 2.0  # display commands are answered within ~50 ms when the sign is healthy
 password_enabled: Optional[bool] = None
 password_command_lock = asyncio.Lock()
 password_diagnostic_notifications = 0
@@ -2652,6 +2690,7 @@ async def _play_preset(id: int, mac: str = ""):
 
     mac_str = require_connected_sign(mac)
 
+    was_clock = current_display_mode == "clock"
     # Cancel any active scroller/animation task
     if active_scroller_task:
         active_scroller_task.cancel()
@@ -2753,28 +2792,9 @@ async def _play_preset(id: int, mac: str = ""):
         frames_sent += 1
 
         if connected_client and connected_client.is_connected and connection_ready:
-            # Panel off, playback and clock stopped before changing slots, the same way saves start.
-            # Switching while an animated slot was still drawing is when the sign stopped replying;
-            # saves, which blank the panel first, never triggered it. The panel comes back on below.
-            try:
-                await _prepare_sign_for_slot_transfer()
-            except Exception as e:
-                print(f"[_play_preset warning stopping playback] {e}")
-
-            # Tell sign to display this specific saved slot in continuous loop mode
-            select_pkt = protocol.build_slot_select_command(id)
-            await safe_write_gatt_char(protocol.WRITE_UUID, select_pkt, response=True)
-            await asyncio.sleep(0.05)
-            play_pkt = protocol.build_user_slot_play_command(id, loop_mode=1)
-            await safe_write_gatt_char(protocol.WRITE_UUID, play_pkt, response=True)
-            await asyncio.sleep(0.05)
-
-            # Re-enable physical screen display to ensure matrix is refreshing the selected slot
-            await safe_write_gatt_char(protocol.WRITE_UUID, protocol.power_command(True), response=True)
-            await asyncio.sleep(0.05)
-            if brightness != 15:
-                await safe_write_gatt_char(protocol.WRITE_UUID, protocol.brightness_command(brightness), response=True)
-                await asyncio.sleep(0.05)
+            if was_clock:
+                await _send_command_and_wait(protocol.clock_off_command(), "turning the clock off")
+            await _play_slot_on_sign(id)
 
         return {"status": "success"}
     except HTTPException:
@@ -5109,33 +5129,12 @@ async def _save_preset(req: SavePresetRequest, request: Request = None):
                     }
 
                 if activate:
-                    select_pkt = protocol.build_slot_select_command(slot_id)
-                    await safe_write_gatt_char(protocol.WRITE_UUID, select_pkt, response=True)
-                    await asyncio.sleep(0.05)
-
-                    play_pkt = protocol.build_user_slot_play_command(slot_id, loop_mode=1)
-                    await safe_write_gatt_char(protocol.WRITE_UUID, play_pkt, response=True)
-                    await asyncio.sleep(0.05)
-
-                    # Re-enable physical screen display to show newly saved preset
-                    await safe_write_gatt_char(protocol.WRITE_UUID, protocol.power_command(True), response=True)
-                    await asyncio.sleep(0.05)
-                    if brightness != 15:
-                        await safe_write_gatt_char(protocol.WRITE_UUID, protocol.brightness_command(brightness), response=True)
-                        await asyncio.sleep(0.05)
+                    await _play_slot_on_sign(slot_id)
                     current_display_mode = f"preset-{slot_id}"
                 else:
                     if prev_display_mode == f"preset-{slot_id}":
                         # If previously showing this slot, play the newly committed slot rather than leaving screen blank/unselected
-                        select_pkt = protocol.build_slot_select_command(slot_id)
-                        await safe_write_gatt_char(protocol.WRITE_UUID, select_pkt, response=True)
-                        await asyncio.sleep(0.05)
-                        play_pkt = protocol.build_user_slot_play_command(slot_id, loop_mode=1)
-                        await safe_write_gatt_char(protocol.WRITE_UUID, play_pkt, response=True)
-                        await asyncio.sleep(0.05)
-                        await safe_write_gatt_char(protocol.WRITE_UUID, protocol.power_command(True), response=True)
-                        if brightness != 15:
-                            await safe_write_gatt_char(protocol.WRITE_UUID, protocol.brightness_command(brightness), response=True)
+                        await _play_slot_on_sign(slot_id)
                         current_display_mode = f"preset-{slot_id}"
                     elif prev_display_mode and prev_display_mode.startswith("preset-"):
                         try:
@@ -5144,17 +5143,7 @@ async def _save_preset(req: SavePresetRequest, request: Request = None):
                                 _inventory_loaded_for_mac == mac_str and not hardware_slots_state.get(prev_slot, {}).get("occupied")
                             ):
                                 prev_slot = 1
-                            select_pkt = protocol.build_slot_select_command(prev_slot)
-                            await safe_write_gatt_char(protocol.WRITE_UUID, select_pkt, response=True)
-                            await asyncio.sleep(0.05)
-                            play_pkt = protocol.build_user_slot_play_command(prev_slot, loop_mode=1)
-                            await safe_write_gatt_char(protocol.WRITE_UUID, play_pkt, response=True)
-                            await asyncio.sleep(0.05)
-                            await safe_write_gatt_char(protocol.WRITE_UUID, protocol.power_command(True), response=True)
-                            await asyncio.sleep(0.05)
-                            if brightness != 15:
-                                await safe_write_gatt_char(protocol.WRITE_UUID, protocol.brightness_command(brightness), response=True)
-                                await asyncio.sleep(0.05)
+                            await _play_slot_on_sign(prev_slot)
                             current_display_mode = f"preset-{prev_slot}"
                         except Exception as restore_err:
                             print(f"[save_preset] Failed to restore previous preset: {restore_err}")
@@ -5168,15 +5157,7 @@ async def _save_preset(req: SavePresetRequest, request: Request = None):
                             print(f"[save_preset] Failed to restore clock: {restore_err}")
                     else:
                         try:
-                            select_pkt = protocol.build_slot_select_command(1)
-                            await safe_write_gatt_char(protocol.WRITE_UUID, select_pkt, response=True)
-                            await asyncio.sleep(0.05)
-                            play_pkt = protocol.build_user_slot_play_command(1, loop_mode=1)
-                            await safe_write_gatt_char(protocol.WRITE_UUID, play_pkt, response=True)
-                            await asyncio.sleep(0.05)
-                            await safe_write_gatt_char(protocol.WRITE_UUID, protocol.power_command(True), response=True)
-                            if brightness != 15:
-                                await safe_write_gatt_char(protocol.WRITE_UUID, protocol.brightness_command(brightness), response=True)
+                            await _play_slot_on_sign(1)
                             current_display_mode = "preset-1"
                         except Exception as restore_err:
                             print(f"[save_preset] Failed to restore default slot 1: {restore_err}")
@@ -5197,15 +5178,7 @@ async def _save_preset(req: SavePresetRequest, request: Request = None):
                                 _inventory_loaded_for_mac != mac_str or hardware_slots_state.get(cand, {}).get("occupied")
                             ):
                                 restore_slot = cand
-                        select_pkt = protocol.build_slot_select_command(restore_slot)
-                        await safe_write_gatt_char(protocol.WRITE_UUID, select_pkt, response=True)
-                        await asyncio.sleep(0.05)
-                        play_pkt = protocol.build_user_slot_play_command(restore_slot, loop_mode=1)
-                        await safe_write_gatt_char(protocol.WRITE_UUID, play_pkt, response=True)
-                        await asyncio.sleep(0.05)
-                        await safe_write_gatt_char(protocol.WRITE_UUID, protocol.power_command(True), response=True)
-                        if brightness != 15:
-                            await safe_write_gatt_char(protocol.WRITE_UUID, protocol.brightness_command(brightness), response=True)
+                        await _play_slot_on_sign(restore_slot)
                     except Exception as cl_err:
                         print(f"[save_preset] Cleanup error after cancel: {cl_err}")
                 raise HTTPException(status_code=499, detail="Save cancelled by user")
@@ -5220,15 +5193,7 @@ async def _save_preset(req: SavePresetRequest, request: Request = None):
                                 _inventory_loaded_for_mac == mac_str and not hardware_slots_state.get(prev_slot, {}).get("occupied")
                             ):
                                 prev_slot = 1
-                            select_pkt = protocol.build_slot_select_command(prev_slot)
-                            await safe_write_gatt_char(protocol.WRITE_UUID, select_pkt, response=True)
-                            await asyncio.sleep(0.05)
-                            play_pkt = protocol.build_user_slot_play_command(prev_slot, loop_mode=1)
-                            await safe_write_gatt_char(protocol.WRITE_UUID, play_pkt, response=True)
-                            await asyncio.sleep(0.05)
-                            await safe_write_gatt_char(protocol.WRITE_UUID, protocol.power_command(True), response=True)
-                            if brightness != 15:
-                                await safe_write_gatt_char(protocol.WRITE_UUID, protocol.brightness_command(brightness), response=True)
+                            await _play_slot_on_sign(prev_slot)
                             current_display_mode = f"preset-{prev_slot}"
                         elif prev_display_mode == "clock":
                             await safe_write_gatt_char(protocol.WRITE_UUID, protocol.power_command(True), response=True)
@@ -5237,15 +5202,7 @@ async def _save_preset(req: SavePresetRequest, request: Request = None):
                             current_display_mode = "clock"
                         else:
                             # Revert to default saved preset (hardware slot 1)
-                            select_pkt = protocol.build_slot_select_command(1)
-                            await safe_write_gatt_char(protocol.WRITE_UUID, select_pkt, response=True)
-                            await asyncio.sleep(0.05)
-                            play_pkt = protocol.build_user_slot_play_command(1, loop_mode=1)
-                            await safe_write_gatt_char(protocol.WRITE_UUID, play_pkt, response=True)
-                            await asyncio.sleep(0.05)
-                            await safe_write_gatt_char(protocol.WRITE_UUID, protocol.power_command(True), response=True)
-                            if brightness != 15:
-                                await safe_write_gatt_char(protocol.WRITE_UUID, protocol.brightness_command(brightness), response=True)
+                            await _play_slot_on_sign(1)
                             current_display_mode = "preset-1"
                     except Exception as rec_err:
                         print(f"[save_preset] Recovery display error: {rec_err}")
